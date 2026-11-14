@@ -1,124 +1,113 @@
-// Mengimpor pustaka kontrol waktu dan timer asinkron bawaan bahasa Dart 
-import 'dart:async'; 
-// Mengimpor pustaka antarmuka Material Design utama Flutter 
-import 'package:flutter/material.dart'; 
-// Mengimpor halaman navigasi utama sebagai tujuan perpindahan layar 
-import 'main_navigation_page.dart'; 
- 
-// Komponen/Widget SplashScreenPage turunan StatefulWidget: Mengelola status timer hitung mundur 
-class SplashScreenPage extends StatefulWidget { 
-  const SplashScreenPage({super.key}); 
- 
-  @override 
-  State<SplashScreenPage> createState() => _SplashScreenPageState(); 
-} 
- 
-// Kelas pengelola state, timer asinkron, dan logika navigasi Splash Screen 
-class _SplashScreenPageState extends State<SplashScreenPage> { 
-  int _durasiDetik = 10; 
-  Timer? _timer; 
- 
-  @override 
-  void initState() { 
-    super.initState(); 
-    _mulaiHitungMundur(); 
-  } 
- 
-  void _mulaiHitungMundur() { 
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) { 
-      if (_durasiDetik > 1) { 
-        setState(() { 
-          _durasiDetik--; 
-        }); 
-      } else { 
-        _timer?.cancel(); 
-        if (!mounted) return; 
-        Navigator.pushReplacement( 
-          context, 
-          MaterialPageRoute(builder: (context) => const MainNavigationPage()), 
-        ); 
-      } 
-    }); 
-  } 
- 
-  @override 
-  void dispose() { 
-    _timer?.cancel(); 
-    super.dispose(); 
-  } 
- 
-  @override 
-  Widget build(BuildContext context) { 
-    return Scaffold( 
-      // [PERUBAHAN]: Mengubah latar belakang Splash Screen menjadi Ungu Elegan 
-      backgroundColor: Colors.purple.shade800,  
-      body: Center( 
-        child: Column( 
-          mainAxisAlignment: MainAxisAlignment.center, 
-          children: [ 
-            Container( 
-              padding: const EdgeInsets.all(24), 
-              decoration: BoxDecoration( 
-                color: Colors.white, 
-                shape: BoxShape.circle, 
-                boxShadow: [ 
-                  BoxShadow( 
-                    color: Colors.black.withValues(alpha: 0.2), 
-                    blurRadius: 15, 
-                    offset: const Offset(0, 5), 
-                  ), 
-                ], 
-              ), 
-              child: Icon( 
-                Icons.point_of_sale_rounded, 
-                size: 72, 
-                // [PERUBAHAN]: Warna ikon mengikuti tema Ungu 
-                color: Colors.purple.shade800,           
-              ), 
-            ), 
-            const SizedBox(height: 24), 
-            const Text( 
-              'SmartKasir', 
-              style: TextStyle( 
-                fontSize: 26, 
-                fontWeight: FontWeight.bold, 
-                color: Colors.white, 
-                letterSpacing: 1.2, 
-              ), 
-            ), 
-            const SizedBox(height: 6), 
-            const Text( 
-              'Aplikasi Kasir Point of Sale Digital', 
-              style: TextStyle( 
-                fontSize: 13, 
-                color: Colors.white70, 
-              ), 
-            ), 
-            const SizedBox(height: 36), 
-            const SizedBox( 
-              width: 28, 
-              height: 28, 
-              child: CircularProgressIndicator( 
-                color: Colors.amber, 
-                strokeWidth: 3, 
-              ), 
-            ), 
-            const SizedBox(height: 14), 
-            Text( 
-              'Menyiapkan sistem SmartKasir ($_durasiDetik detik)...', 
-              style: const TextStyle( 
-                fontSize: 12, 
-                color: Colors.white70, 
-              ), 
-            ), 
-            const SizedBox(height: 40), 
-            Text( 
-              'Versi 1.0.0 — Modul Pertemuan 10', 
-              style: TextStyle(fontSize: 11, color: Colors.purple.shade200), 
-            ), 
-          ], 
-        ), 
-      ), 
-    ); 
-  } 
+// Mengimpor antarmuka Flutter, pustaka dart async, dan halaman navigasi utama
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'main_navigation_page.dart';
+
+// Halaman Animasi Layar Pembuka (Splash Screen) Aplikasi SmartKasir
+class SplashScreenPage extends StatefulWidget {
+  const SplashScreenPage({super.key});
+
+  @override
+  State<SplashScreenPage> createState() => _SplashScreenPageState();
+}
+
+class _SplashScreenPageState extends State<SplashScreenPage> {
+  Timer? _timer;
+  int _durasiDetik = 3; // Hitung mundur splash screen 3 detik
+
+  @override
+  void initState() {
+    super.initState();
+    _mulaiHitungMundur();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _mulaiHitungMundur() {
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_durasiDetik > 1) {
+        setState(() {
+          _durasiDetik--;
+        });
+      } else {
+        _timer?.cancel();
+        if (!mounted) return;
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => MainNavigationPage()),
+        );
+      }
+    }); // Timer.periodic
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF1E3A8A), // Warna latar biru navy elegan
+      body: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // Ikon Logo Toko SmartKasir
+            const ContainerLogo(),
+            const SizedBox(height: 24),
+            const Text(
+              'SmartKasir Poliban',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 26,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.2,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Aplikasi Kasir & Manajemen Toko UMKM',
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 14,
+              ),
+            ),
+            const SizedBox(height: 40),
+            // Indikator loading melingkar & hitung mundur
+            const CircularProgressIndicator(
+              color: Colors.amber,
+              strokeWidth: 3,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Memuat aplikasi dalam $_durasiDetik detik...',
+              style: const TextStyle(color: Colors.white60, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// Widget bantu opsional untuk wadah ikon logo splash screen
+class ContainerLogo extends StatelessWidget {
+  const ContainerLogo({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.1),
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white30, width: 2),
+      ),
+      child: const Icon(
+        Icons.storefront_rounded,
+        size: 64,
+        color: Colors.amber,
+      ),
+    );
+  }
 }
