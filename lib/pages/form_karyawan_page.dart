@@ -1,13 +1,12 @@
-// Mengimpor pustaka antarmuka Flutter dan formatter sistem
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-// Mengimpor model data Karyawan dan DatabaseHelper
+
 import '../models/karyawan.dart';
 import '../helpers/database_helper.dart';
 
 // Halaman Formulir Dwifungsi Karyawan (Tambah Baru & Edit Data Lama)
 class FormKaryawanPage extends StatefulWidget {
-  // Objek nullable: null = mode Tambah, terisi = mode Edit
+  // null = mode Tambah, terisi = mode Edit
   final Karyawan? karyawan;
 
   const FormKaryawanPage({super.key, this.karyawan});
@@ -17,27 +16,21 @@ class FormKaryawanPage extends StatefulWidget {
 }
 
 class _FormKaryawanPageState extends State<FormKaryawanPage> {
-  // GlobalKey pengontrol validasi formulir
   final _formKey = GlobalKey<FormState>();
-  // Controller kolom input teks
   final _namaController = TextEditingController();
   final _pinController = TextEditingController();
-  
-  // Nilai terpilih dropdown peran
+
   String _peranTerpilih = 'Kasir';
   final List<String> _daftarPeran = ['Kasir', 'Admin', 'Manajer'];
 
-  // Status visual tombol proses simpan
   bool _sedangMenyimpan = false;
 
-  // Getter pengecekan mode halaman
   bool get _isEditMode => widget.karyawan != null;
 
   @override
   void initState() {
     super.initState();
     if (_isEditMode) {
-      // MODE EDIT: Mengisi nilai awal kolom input dengan data karyawan lama
       _namaController.text = widget.karyawan!.namaKaryawan;
       _pinController.text = widget.karyawan!.pin;
       _peranTerpilih = widget.karyawan!.peran;
@@ -51,15 +44,12 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
     super.dispose();
   }
 
-  // --- LOGIKA SIMPAN DATA KARYAWAN KE SQLITE ---
   Future<void> _simpanKaryawan() async {
-    // 1. Eksekusi validasi seluruh kolom form
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _sedangMenyimpan = true);
 
     try {
-      // 2. Membungkus input ke dalam objek model Karyawan
       final dataKaryawan = Karyawan(
         id: _isEditMode ? widget.karyawan!.id : null,
         namaKaryawan: _namaController.text.trim(),
@@ -67,7 +57,6 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
         peran: _peranTerpilih,
       );
 
-      // 3. Eksekusi Kueri SQLite sesuai mode
       if (_isEditMode) {
         await DatabaseHelper.instance.updateKaryawan(dataKaryawan);
       } else {
@@ -76,7 +65,6 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
 
       if (!mounted) return;
 
-      // 4. Menampilkan notifikasi sukses
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -89,7 +77,6 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
         ),
       );
 
-      // 5. Kembali ke halaman sebelumnya dengan sinyal true (refresh)
       Navigator.pop(context, true);
     } catch (e) {
       if (!mounted) return;
@@ -124,7 +111,7 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // BANNER INFORMASI OTORISASI
+              // BANNER INFORMASI
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -147,7 +134,7 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
               ),
               const SizedBox(height: 20),
 
-              // 1. INPUT NAMA LENGKAP KARYAWAN
+              // 1. NAMA
               TextFormField(
                 controller: _namaController,
                 decoration: InputDecoration(
@@ -166,7 +153,7 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
               ),
               const SizedBox(height: 16),
 
-              // 2. INPUT PIN KEAMANAN 4 DIGIT
+              // 2. PIN
               TextFormField(
                 controller: _pinController,
                 keyboardType: TextInputType.number,
@@ -191,7 +178,7 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
               ),
               const SizedBox(height: 16),
 
-              // 3. DROPDOWN PERAN / JABATAN
+              // 3. PERAN
               DropdownButtonFormField<String>(
                 initialValue: _peranTerpilih,
                 decoration: InputDecoration(
@@ -213,7 +200,7 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
               ),
               const SizedBox(height: 28),
 
-              // 4. TOMBOL SIMPAN DATA KARYAWAN
+              // 4. TOMBOL SIMPAN
               ElevatedButton.icon(
                 onPressed: _sedangMenyimpan ? null : _simpanKaryawan,
                 style: ElevatedButton.styleFrom(
@@ -223,7 +210,10 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
                 icon: _sedangMenyimpan
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                     : Icon(_isEditMode ? Icons.check_circle_outline : Icons.save_outlined),
                 label: Text(
                   _sedangMenyimpan
