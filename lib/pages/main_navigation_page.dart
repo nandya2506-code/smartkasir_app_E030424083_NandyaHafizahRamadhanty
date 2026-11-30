@@ -1,9 +1,13 @@
 // Mengimpor pustaka dasar antarmuka Flutter Material 3
 import 'package:flutter/material.dart';
+
 // Mengimpor layar Tab 0: Beranda & Katalog Produk (Modul M11)
 import 'dashboard_page.dart';
+// Mengimpor layar Tab 2: Riwayat Transaksi
+import 'riwayat_transaksi_page.dart';
 // Mengimpor layar Tab 3: Profil Toko & Kelola Staf Karyawan (Modul M12)
 import 'profil_toko_page.dart';
+import 'transaksi_pos_page.dart';
 
 // Widget berstatus untuk mengelola kerangka navigasi bawah (BottomNavigationBar)
 class MainNavigationPage extends StatefulWidget {
@@ -21,23 +25,13 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
   final List<Widget> _pages = [
     // Indeks 0: Tab Beranda (Katalog Produk & Operasi CRUD SQLite)
     const DashboardPage(),
-    
-    // Indeks 1: Tab Kasir POS (Placeholder antarmuka transaksi penjualan Modul M14)
-    const Center(
-      child: Text(
-        'Menu 2: Transaksi Kasir POS (Modul M14)',
-        style: TextStyle(fontSize: 16),
-      ),
-    ),
-    
-    // Indeks 2: Tab Riwayat (Placeholder laporan penjualan & rekap omzet Modul M14)
-    const Center(
-      child: Text(
-        'Menu 3: Riwayat Penjualan & Laporan (Modul M14)',
-        style: TextStyle(fontSize: 16),
-      ),
-    ),
-    
+
+    // Indeks 1: Tab Kasir POS
+    const TransaksiPosPage(),
+
+    // Indeks 2: Tab Riwayat Transaksi
+    const RiwayatTransaksiPage(),
+
     // Indeks 3: Tab Toko (Layar Profil Toko SharedPreferences & Kelola Staf Karyawan M12)
     const ProfilTokoPage(),
   ];
