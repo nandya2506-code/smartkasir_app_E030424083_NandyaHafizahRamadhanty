@@ -1,684 +1,1128 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-
+import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/database_helper.dart';
-import '../models/cart_item.dart';
-import '../models/karyawan.dart';
-import '../models/pelanggan.dart';
+import '../helpers/thermal_receipt_helper.dart';
 import '../models/produk.dart';
+import '../models/pelanggan.dart';
+import '../models/cart_item.dart';
 import '../models/transaksi.dart';
 
 class TransaksiPosPage extends StatefulWidget {
-  final Karyawan? karyawanAktif;
-
-  const TransaksiPosPage({super.key, this.karyawanAktif});
+  const TransaksiPosPage({super.key});
 
   @override
   State<TransaksiPosPage> createState() => _TransaksiPosPageState();
 }
 
 class _TransaksiPosPageState extends State<TransaksiPosPage> {
-  final NumberFormat _rupiah = NumberFormat.currency(
+  final _currency = NumberFormat.currency(
     locale: 'id_ID',
     symbol: 'Rp ',
     decimalDigits: 0,
   );
 
-  final TextEditingController _searchController = TextEditingController();
-  final TextEditingController _bayarController = TextEditingController();
-
-  List<Produk> _semuaProduk = [];
-  List<Produk> _produkTampil = [];
+  int _activeCashierId = 1;
+  String _activeCashierName = 'Ahmad Kasir';
   List<Pelanggan> _daftarPelanggan = [];
-  List<Karyawan> _daftarKaryawan = [];
-  final List<CartItem> _keranjang = [];
-
-  String _kategoriTerpilih = 'Semua';
   Pelanggan? _pelangganTerpilih;
-  Karyawan? _karyawanTerpilih;
-  String _metodePembayaran = 'TUNAI';
-  bool _isLoading = true;
-  bool _isMenyimpan = false;
+
+  int _kategoriTerpilih = 0;
+  final List<String> _kategoriList = ['Semua', 'Makanan', 'Minuman', 'Snack'];
+  final _searchController = TextEditingController();
+  String _keywordPencarian = '';
+
+  late Future<List<Produk>> _produkFuture;
+
+  final Map<int, CartItem> _cart = {};
+
+  int get _totalItemCart =>
+      _cart.values.fold(0, (sum, item) => sum + item.kuantiti);
+
+  double get _totalBelanjaCart =>
+      _cart.values.fold(0.0, (sum, item) => sum + item.subtotal);
 
   @override
   void initState() {
     super.initState();
-    _karyawanTerpilih = widget.karyawanAktif;
-    _muatDataAwal();
+    _muatSesiKasirDanPelanggan();
+    _muatKatalogProduk();
   }
 
   @override
   void dispose() {
     _searchController.dispose();
-    _bayarController.dispose();
     super.dispose();
   }
 
-  Future<void> _muatDataAwal() async {
-    setState(() => _isLoading = true);
-    try {
-      final produkList = await DatabaseHelper.instance.getAllProduk();
-      final pelangganList = await DatabaseHelper.instance.getAllPelanggan();
-      final karyawanList = await DatabaseHelper.instance.getAllKaryawan();
-
-      Pelanggan? pelangganCocok;
-      if (_pelangganTerpilih != null) {
-        for (final p in pelangganList) {
-          if (p.id != null && p.id == _pelangganTerpilih!.id) {
-            pelangganCocok = p;
-            break;
-          }
-        }
-      }
-
-      Karyawan? karyawanCocok;
-      final targetKaryawanId = _karyawanTerpilih?.id ?? widget.karyawanAktif?.id;
-      if (targetKaryawanId != null) {
-        for (final k in karyawanList) {
-          if (k.id == targetKaryawanId) {
-            karyawanCocok = k;
-            break;
-          }
-        }
-      }
-      karyawanCocok ??= karyawanList.isNotEmpty ? karyawanList.first : null;
-
-      if (!mounted) return;
-      setState(() {
-        _semuaProduk = produkList;
-        _daftarPelanggan = pelangganList;
-        _daftarKaryawan = karyawanList;
-        _pelangganTerpilih = pelangganCocok;
-        _karyawanTerpilih = karyawanCocok;
-        _isLoading = false;
-      });
-      _saringProduk();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-      _tampilkanPesan('Gagal memuat data POS: $e', isError: true);
-    }
-  }
-
-  void _saringProduk() {
-    final query = _searchController.text.trim().toLowerCase();
+  Future<void> _muatSesiKasirDanPelanggan() async {
+    final prefs = await SharedPreferences.getInstance();
+    final pelangganList = await DatabaseHelper.instance.getAllPelanggan();
+    if (!mounted) return;
     setState(() {
-      _produkTampil = _semuaProduk.where((item) {
-        final cocokKategori =
-            _kategoriTerpilih == 'Semua' || item.kategori == _kategoriTerpilih;
-        final cocokCari =
-            query.isEmpty ||
-            item.nama.toLowerCase().contains(query) ||
-            item.kodeProduk.toLowerCase().contains(query);
-        return cocokKategori && cocokCari;
-      }).toList();
+      _activeCashierId = prefs.getInt('id_kasir_aktif') ?? 1;
+      _activeCashierName = prefs.getString('nama_kasir_aktif') ?? 'Ahmad Kasir';
+      _daftarPelanggan = pelangganList;
     });
   }
 
-  double _hargaSetelahDiskon(Produk produk) {
-    final diskon = produk.diskonPersen.clamp(0, 100);
-    return produk.hargaJual * (1 - (diskon / 100.0));
-  }
-
-  int _jumlahDiKeranjang(int? produkId) {
-    if (produkId == null) return 0;
-    for (final item in _keranjang) {
-      if (item.produk.id == produkId) {
-        return item.kuantiti;
-      }
-    }
-    return 0;
-  }
-
-  void _tambahKeKeranjang(Produk produk) {
-    final idProduk = produk.id;
-    if (idProduk == null) return;
-
-    final jumlahSaatIni = _jumlahDiKeranjang(idProduk);
-    if (produk.stok <= 0 || jumlahSaatIni >= produk.stok) {
-      _tampilkanPesan(
-        'Stok "${produk.nama}" tidak mencukupi (tersisa ${produk.stok}).',
-        isError: true,
-      );
-      return;
-    }
-
-    final hargaSatuan = _hargaSetelahDiskon(produk);
+  void _muatKatalogProduk() {
     setState(() {
-      final index = _keranjang.indexWhere((c) => c.produk.id == idProduk);
-      if (index >= 0) {
-        final item = _keranjang[index];
-        _keranjang[index] = CartItem(
-          produk: produk,
-          kuantiti: item.kuantiti + 1,
-          hargaSatuan: item.hargaSatuan,
-        );
+      if (_keywordPencarian.isNotEmpty) {
+        _produkFuture =
+            DatabaseHelper.instance.searchProduk(_keywordPencarian);
       } else {
-        _keranjang.add(
-          CartItem(produk: produk, kuantiti: 1, hargaSatuan: hargaSatuan),
+        _produkFuture = DatabaseHelper.instance.getProdukByKategori(
+          _kategoriList[_kategoriTerpilih],
         );
-      }
-      if (_metodePembayaran != 'TUNAI') {
-        _bayarController.text = _totalBelanja.round().toString();
       }
     });
   }
 
-  void _ubahJumlahItem(int index, int delta) {
-    if (index < 0 || index >= _keranjang.length) return;
-    final item = _keranjang[index];
-    final jumlahBaru = item.kuantiti + delta;
-
-    if (jumlahBaru <= 0) {
-      setState(() {
-        _keranjang.removeAt(index);
-      });
-      return;
-    }
-
-    if (jumlahBaru > item.produk.stok) {
-      _tampilkanPesan(
-        'Maksimal jumlah "${item.produk.nama}" adalah ${item.produk.stok}.',
-        isError: true,
+  void _tambahKeCart(Produk produk) {
+    if (produk.stok <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Stok ${produk.nama} habis!'),
+          backgroundColor: Colors.red.shade700,
+          duration: const Duration(seconds: 1),
+        ),
       );
       return;
     }
 
     setState(() {
-      _keranjang[index] = CartItem(
-        produk: item.produk,
-        kuantiti: jumlahBaru,
-        hargaSatuan: item.hargaSatuan,
-      );
-      if (_metodePembayaran != 'TUNAI') {
-        _bayarController.text = _totalBelanja.round().toString();
+      if (_cart.containsKey(produk.id)) {
+        final item = _cart[produk.id]!;
+        if (!item.tambahKuantiti()) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Maksimal kuantiti ${produk.nama} mencapai sisa stok (${produk.stok})',
+              ),
+              backgroundColor: Colors.orange.shade800,
+              duration: const Duration(seconds: 1),
+            ),
+          );
+        }
+      } else {
+        _cart[produk.id!] = CartItem(produk: produk, kuantiti: 1);
       }
     });
   }
 
-  int get _totalItem {
-    return _keranjang.fold(0, (sum, item) => sum + item.kuantiti);
-  }
-
-  double get _totalBelanja {
-    return _keranjang.fold(0.0, (sum, item) => sum + item.subtotal);
-  }
-
-  double get _nominalBayar {
-    final bersih = _bayarController.text.replaceAll(RegExp(r'[^0-9.]'), '');
-    return double.tryParse(bersih) ?? 0.0;
-  }
-
-  double get _nominalKembali {
-    final selisih = _nominalBayar - _totalBelanja;
-    return selisih < 0 ? 0.0 : selisih;
-  }
-
-  void _pilihUangPas(double nominal) {
+  void _kurangiDariCart(int idProduk) {
     setState(() {
-      _bayarController.text = nominal.round().toString();
+      if (_cart.containsKey(idProduk)) {
+        final item = _cart[idProduk]!;
+        if (item.kuantiti > 1) {
+          item.kurangiKuantiti();
+        } else {
+          _cart.remove(idProduk);
+        }
+      }
     });
   }
 
-  Future<void> _prosesSimpanTransaksi() async {
-    if (_keranjang.isEmpty) {
-      _tampilkanPesan('Keranjang belanja masih kosong.', isError: true);
-      return;
-    }
-
-    final idKaryawan = _karyawanTerpilih?.id;
-    if (idKaryawan == null) {
-      _tampilkanPesan('Data karyawan kasir belum tersedia.', isError: true);
-      return;
-    }
-
-    final bayar = _nominalBayar;
-    if (bayar < _totalBelanja) {
-      _tampilkanPesan(
-        'Nominal bayar masih kurang dari total belanja (${_rupiah.format(_totalBelanja)}).',
-        isError: true,
-      );
-      return;
-    }
-
-    setState(() => _isMenyimpan = true);
-    try {
-      final nomorFaktur = await DatabaseHelper.instance.generateNomorFaktur();
-      final sekarang = DateTime.now().toIso8601String();
-      final kembali = bayar - _totalBelanja;
-
-      final transaksiBaru = Transaksi(
-        nomorFaktur: nomorFaktur,
-        tanggalTransaksi: sekarang,
-        idKaryawan: idKaryawan,
-        idPelanggan: _pelangganTerpilih?.id,
-        totalItem: _totalItem,
-        totalBelanja: _totalBelanja,
-        nominalBayar: bayar,
-        nominalKembali: kembali,
-        metodePembayaran: _metodePembayaran,
-        statusTransaksi: 'SELESAI',
-      );
-
-      final detailList = _keranjang.map((item) {
-        return DetailTransaksi(
-          idTransaksi: 0,
-          idProduk: item.produk.id ?? 0,
-          namaProduk: item.produk.nama,
-          hargaSatuan: item.hargaSatuan,
-          jumlahQty: item.kuantiti,
-          subtotal: item.subtotal,
-        );
-      }).toList();
-
-      await DatabaseHelper.instance.simpanTransaksi(transaksiBaru, detailList);
-
-      if (!mounted) return;
-      setState(() {
-        _keranjang.clear();
-        _bayarController.clear();
-        _pelangganTerpilih = null;
-        _isMenyimpan = false;
-      });
-
-      await _muatDataAwal();
-      if (!mounted) return;
-
-      _tampilkanPesan(
-        'Transaksi $nomorFaktur berhasil disimpan! Kembalian: ${_rupiah.format(kembali)}',
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isMenyimpan = false);
-      _tampilkanPesan('Gagal menyimpan transaksi: $e', isError: true);
-    }
+  void _hapusItemCart(int idProduk) {
+    setState(() {
+      _cart.remove(idProduk);
+    });
   }
 
-  void _tampilkanPesan(String pesan, {bool isError = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(pesan),
-        backgroundColor: isError ? Colors.red.shade700 : Colors.green.shade700,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
-  List<String> get _daftarKategori {
-    final setKategori = <String>{'Semua'};
-    for (final p in _semuaProduk) {
-      if (p.kategori.trim().isNotEmpty) {
-        setKategori.add(p.kategori.trim());
-      }
-    }
-    return setKategori.toList();
+  void _resetCart() {
+    setState(() {
+      _cart.clear();
+      _pelangganTerpilih = null;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.grey.shade50,
       appBar: AppBar(
-        title: const Text('Kasir / POS Smart Kasir'),
+        title: const Text('Transaksi Kasir POS'),
+        centerTitle: true,
         actions: [
-          IconButton(
-            onPressed: _muatDataAwal,
-            tooltip: 'Muat Ulang Data',
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : LayoutBuilder(
-              builder: (context, constraints) {
-                final isWide = constraints.maxWidth >= 820;
-                if (isWide) {
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(flex: 6, child: _buildPanelProduk()),
-                      const VerticalDivider(width: 1),
-                      Expanded(flex: 4, child: _buildPanelKeranjang()),
+          if (_cart.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.delete_sweep_outlined),
+              tooltip: 'Kosongkan Keranjang',
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Kosongkan Keranjang?'),
+                    content: const Text(
+                      'Seluruh barang belanjaan di keranjang akan dihapus.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Batal'),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.red,
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _resetCart();
+                        },
+                        child: const Text(
+                          'Kosongkan',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                      ),
                     ],
-                  );
-                }
-
-                return Column(
-                  children: [
-                    Expanded(flex: 5, child: _buildPanelProduk()),
-                    const Divider(height: 1),
-                    Expanded(flex: 6, child: _buildPanelKeranjang()),
-                  ],
+                  ),
                 );
               },
             ),
-    );
-  }
-
-  Widget _buildPanelProduk() {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: TextField(
-            controller: _searchController,
-            onChanged: (_) => _saringProduk(),
-            decoration: InputDecoration(
-              hintText: 'Cari nama atau kode produk...',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: _searchController.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _searchController.clear();
-                        _saringProduk();
-                      },
-                    ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              isDense: true,
-            ),
-          ),
-        ),
-        SizedBox(
-          height: 40,
-          child: ListView.separated(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            scrollDirection: Axis.horizontal,
-            itemCount: _daftarKategori.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, index) {
-              final kategori = _daftarKategori[index];
-              final terpilih = kategori == _kategoriTerpilih;
-              return ChoiceChip(
-                label: Text(kategori),
-                selected: terpilih,
-                onSelected: (_) {
-                  setState(() => _kategoriTerpilih = kategori);
-                  _saringProduk();
-                },
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 8),
-        Expanded(
-          child: _produkTampil.isEmpty
-              ? const Center(child: Text('Produk tidak ditemukan.'))
-              : ListView.separated(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: _produkTampil.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final produk = _produkTampil[index];
-                    final hargaNet = _hargaSetelahDiskon(produk);
-                    final stokHabis = produk.stok <= 0;
-                    final qtyKeranjang = _jumlahDiKeranjang(produk.id);
-
-                    return Card(
-                      elevation: 1,
-                      child: ListTile(
-                        title: Text(
-                          produk.nama,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+        ],
+      ),
+      body: Column(
+        children: [
+          // 1. BILAH INFO SESI KASIR BERTUGAS & PILIHAN MEMBER PELANGGAN
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            color: Colors.white,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 16,
+                        backgroundColor:
+                            const Color(0xFF1E3A8A).withValues(alpha: 0.1),
+                        child: const Icon(
+                          Icons.badge_outlined,
+                          size: 18,
+                          color: Color(0xFF1E3A8A),
                         ),
-                        subtitle: Text(
-                          '${produk.kategori} • Stok: ${produk.stok}'
-                          '${produk.diskonPersen > 0 ? ' • Diskon ${produk.diskonPersen}%' : ''}'
-                          '${qtyKeranjang > 0 ? ' • Di keranjang: $qtyKeranjang' : ''}',
-                        ),
-                        trailing: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              _rupiah.format(hargaNet),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
+                            const Text(
+                              'Kasir Bertugas:',
+                              style: TextStyle(fontSize: 10, color: Colors.grey),
                             ),
-                            const SizedBox(height: 2),
                             Text(
-                              stokHabis ? 'Habis' : '+ Tambah',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: stokHabis ? Colors.red : Colors.teal,
+                              _activeCashierName,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF1E3A8A),
                               ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
                         ),
-                        onTap: stokHabis
-                            ? null
-                            : () => _tambahKeKeranjang(produk),
                       ),
-                    );
-                  },
+                    ],
+                  ),
                 ),
-        ),
-      ],
-    );
-  }
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey.shade300),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<Pelanggan?>(
+                        value: _pelangganTerpilih,
+                        isExpanded: true,
+                        hint: const Text(
+                          'Pelanggan Umum',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        items: [
+                          const DropdownMenuItem<Pelanggan?>(
+                            value: null,
+                            child: Text(
+                              'Pelanggan Umum',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          ..._daftarPelanggan.map(
+                            (p) => DropdownMenuItem<Pelanggan?>(
+                              value: p,
+                              child: Text(
+                                '${p.namaPelanggan} (${p.kodePelanggan})',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: (val) {
+                          setState(() => _pelangganTerpilih = val);
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
 
-  Widget _buildPanelKeranjang() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<Pelanggan?>(
-                  value: _pelangganTerpilih,
-                  decoration: const InputDecoration(
-                    labelText: 'Pelanggan (Opsional)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: [
-                    const DropdownMenuItem<Pelanggan?>(
-                      value: null,
-                      child: Text('Pelanggan Umum'),
+          // 2. KOTAK PENCARIAN PRODUK
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+            child: TextField(
+              controller: _searchController,
+              decoration: InputDecoration(
+                hintText: 'Cari barang atau scan SKU...',
+                prefixIcon: const Icon(
+                  Icons.search,
+                  size: 20,
+                  color: Color(0xFF1E3A8A),
+                ),
+                suffixIcon: _keywordPencarian.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 18),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() {
+                            _keywordPencarian = '';
+                          });
+                          _muatKatalogProduk();
+                        },
+                      )
+                    : null,
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: Colors.grey.shade300),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: Colors.grey.shade300),
+                ),
+              ),
+              onChanged: (val) {
+                setState(() {
+                  _keywordPencarian = val;
+                });
+                _muatKatalogProduk();
+              },
+            ),
+          ),
+
+          // 3. FILTER KATEGORI PRODUK
+          SizedBox(
+            height: 38,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: _kategoriList.length,
+              itemBuilder: (context, index) {
+                final isSelected = _kategoriTerpilih == index;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(_kategoriList[index]),
+                    selected: isSelected,
+                    selectedColor: const Color(0xFF1E3A8A),
+                    backgroundColor: Colors.white,
+                    labelStyle: TextStyle(
+                      color: isSelected ? Colors.white : Colors.black87,
+                      fontSize: 11,
+                      fontWeight:
+                          isSelected ? FontWeight.bold : FontWeight.normal,
                     ),
-                    ..._daftarPelanggan.map(
-                      (p) => DropdownMenuItem<Pelanggan?>(
-                        value: p,
-                        child: Text(
-                          '${p.namaPelanggan} (${p.kodePelanggan})',
-                          overflow: TextOverflow.ellipsis,
+                    onSelected: (selected) {
+                      if (selected) {
+                        setState(() {
+                          _kategoriTerpilih = index;
+                          _searchController.clear();
+                          _keywordPencarian = '';
+                        });
+                        _muatKatalogProduk();
+                      }
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          // 4. GRID KATALOG PRODUK DARI SQLITE
+          Expanded(
+            child: FutureBuilder<List<Produk>>(
+              future: _produkFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Text('Terjadi kesalahan: ${snapshot.error}'),
+                  );
+                }
+
+                final produkList = snapshot.data ?? [];
+                if (produkList.isEmpty) {
+                  return const Center(child: Text('Katalog barang kosong'));
+                }
+
+                return GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisExtent: 180,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                  ),
+                  itemCount: produkList.length,
+                  itemBuilder: (context, index) {
+                    final p = produkList[index];
+                    final inCartQty = _cart[p.id]?.kuantiti ?? 0;
+                    final isOutOfStock = p.stok <= 0;
+
+                    return Card(
+                      elevation: 1,
+                      color: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(
+                          color: inCartQty > 0
+                              ? const Color(0xFF1E3A8A)
+                              : Colors.transparent,
+                          width: inCartQty > 0 ? 1.5 : 0,
                         ),
                       ),
-                    ),
-                  ],
-                  onChanged: (val) => setState(() => _pelangganTerpilih = val),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: DropdownButtonFormField<Karyawan>(
-                  value: _karyawanTerpilih,
-                  decoration: const InputDecoration(
-                    labelText: 'Kasir',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: _daftarKaryawan
-                      .map(
-                        (k) => DropdownMenuItem<Karyawan>(
-                          value: k,
-                          child: Text(
-                            k.namaKaryawan,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (val) => setState(() => _karyawanTerpilih = val),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Keranjang ($_totalItem item)',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-          ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: _keranjang.isEmpty
-                ? const Center(
-                    child: Text(
-                      'Belum ada item di keranjang.\nKlik produk untuk menambahkan.',
-                    ),
-                  )
-                : ListView.builder(
-                    itemCount: _keranjang.length,
-                    itemBuilder: (context, index) {
-                      final item = _keranjang[index];
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 6),
+                      child: InkWell(
+                        onTap: isOutOfStock ? null : () => _tambahKeCart(p),
+                        borderRadius: BorderRadius.circular(12),
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          child: Row(
+                          padding: const EdgeInsets.all(10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item.produk.nama,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.blue.shade50,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      p.kategori,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: Colors.blue.shade900,
+                                        fontWeight: FontWeight.bold,
                                       ),
                                     ),
-                                    Text(
-                                      '${_rupiah.format(item.hargaSatuan)} x ${item.kuantiti} = ${_rupiah.format(item.subtotal)}',
-                                      style: const TextStyle(fontSize: 12),
+                                  ),
+                                  if (inCartQty > 0)
+                                    CircleAvatar(
+                                      radius: 11,
+                                      backgroundColor: const Color(0xFF1E3A8A),
+                                      child: Text(
+                                        '$inCartQty',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
                                     ),
-                                  ],
-                                ),
+                                ],
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.remove_circle_outline),
-                                onPressed: () => _ubahJumlahItem(index, -1),
-                              ),
+                              const SizedBox(height: 8),
                               Text(
-                                '${item.kuantiti}',
+                                p.nama,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const Spacer(),
+                              Text(
+                                _currency.format(p.hargaJual),
+                                style: const TextStyle(
+                                  color: Color(0xFF1E3A8A),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
                                 ),
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.add_circle_outline),
-                                onPressed: () => _ubahJumlahItem(index, 1),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Icon(
+                                    isOutOfStock
+                                        ? Icons.cancel_outlined
+                                        : Icons.inventory_2_outlined,
+                                    size: 12,
+                                    color: isOutOfStock
+                                        ? Colors.red
+                                        : (p.stok <= 5
+                                            ? Colors.orange
+                                            : Colors.green),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    isOutOfStock
+                                        ? 'Stok Habis'
+                                        : 'Stok: ${p.stok}',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: isOutOfStock
+                                          ? Colors.red
+                                          : Colors.grey.shade700,
+                                      fontWeight: isOutOfStock
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
                         ),
-                      );
-                    },
-                  ),
-          ),
-          const Divider(),
-          Row(
-            children: [
-              const Text('Metode: '),
-              const SizedBox(width: 8),
-              DropdownButton<String>(
-                value: _metodePembayaran,
-                items: const [
-                  DropdownMenuItem(value: 'TUNAI', child: Text('TUNAI')),
-                  DropdownMenuItem(value: 'QRIS', child: Text('QRIS')),
-                  DropdownMenuItem(value: 'TRANSFER', child: Text('TRANSFER')),
-                ],
-                onChanged: (val) {
-                  if (val == null) return;
-                  setState(() {
-                    _metodePembayaran = val;
-                    if (val != 'TUNAI') {
-                      _bayarController.text = _totalBelanja.round().toString();
-                    }
-                  });
-                },
-              ),
-              const Spacer(),
-              Text(
-                'Total: ${_rupiah.format(_totalBelanja)}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _bayarController,
-            keyboardType: TextInputType.number,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              labelText: 'Nominal Bayar (Rp)',
-              border: OutlineInputBorder(),
-              isDense: true,
+                      ),
+                    );
+                  },
+                );
+              },
             ),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              ActionChip(
-                label: const Text('Uang Pas'),
-                onPressed: () => _pilihUangPas(_totalBelanja),
-              ),
-              ActionChip(
-                label: const Text('Rp 20.000'),
-                onPressed: () => _pilihUangPas(20000),
-              ),
-              ActionChip(
-                label: const Text('Rp 50.000'),
-                onPressed: () => _pilihUangPas(50000),
-              ),
-              ActionChip(
-                label: const Text('Rp 100.000'),
-                onPressed: () => _pilihUangPas(100000),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('Kembalian:'),
-              Text(
-                _rupiah.format(_nominalKembali),
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
-                  color: Colors.teal,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          FilledButton.icon(
-            onPressed: _isMenyimpan ? null : _prosesSimpanTransaksi,
-            icon: _isMenyimpan
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.check_circle_outline),
-            label: Text(_isMenyimpan ? 'Menyimpan...' : 'Simpan Transaksi'),
           ),
         ],
       ),
+      bottomSheet: _cart.isEmpty
+          ? null
+          : Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 10,
+                    offset: const Offset(0, -3),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '$_totalItemCart item dipilih',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey,
+                          ),
+                        ),
+                        Text(
+                          _currency.format(_totalBelanjaCart),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF1E3A8A),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1E3A8A),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    icon: const Icon(Icons.shopping_cart_checkout, size: 20),
+                    label: const Text(
+                      'Bayar',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    onPressed: _tampilkanLembarKeranjang,
+                  ),
+                ],
+              ),
+            ),
     );
+  }
+
+  void _tampilkanLembarKeranjang() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(context).viewInsets.bottom,
+                top: 16,
+                left: 16,
+                right: 16,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.8,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.shopping_cart_outlined,
+                              color: Color(0xFF1E3A8A),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Keranjang Belanja ($_totalItemCart Item)',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                    const Divider(),
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: _cart.values.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (context, index) {
+                          final item = _cart.values.elementAt(index);
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.produk.nama,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${_currency.format(item.produk.hargaJual)} x ${item.kuantiti}',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
+                                      Text(
+                                        _currency.format(item.subtotal),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF1E3A8A),
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Row(
+                                  children: [
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.remove_circle_outline,
+                                        color: Colors.red,
+                                      ),
+                                      onPressed: () {
+                                        _kurangiDariCart(item.produk.id!);
+                                        setModalState(() {});
+                                        setState(() {});
+                                        if (_cart.isEmpty) {
+                                          Navigator.pop(context);
+                                        }
+                                      },
+                                    ),
+                                    Text(
+                                      '${item.kuantiti}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.add_circle_outline,
+                                        color: Color(0xFF1E3A8A),
+                                      ),
+                                      onPressed: () {
+                                        _tambahKeCart(item.produk);
+                                        setModalState(() {});
+                                        setState(() {});
+                                      },
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        color: Colors.grey,
+                                        size: 20,
+                                      ),
+                                      tooltip: 'Hapus Item',
+                                      onPressed: () {
+                                        _hapusItemCart(item.produk.id!);
+                                        setModalState(() {});
+                                        setState(() {});
+                                        if (_cart.isEmpty) {
+                                          Navigator.pop(context);
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const Divider(),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Total Tagihan Belanja:',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          _currency.format(_totalBelanjaCart),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF1E3A8A),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF1E3A8A),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(context);
+                          _tampilkanDialogPembayaran();
+                        },
+                        child: const Text(
+                          'Lanjutkan Pembayaran Tunai / QRIS',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _tampilkanDialogPembayaran() {
+    final bayarController = TextEditingController();
+    double nominalBayar = 0.0;
+    String metodePembayaran = 'TUNAI';
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final kembali = nominalBayar - _totalBelanjaCart;
+            final isLunas = nominalBayar >= _totalBelanjaCart;
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              title: const Text(
+                'Pembayaran Transaksi',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E3A8A).withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Total Pembayaran:',
+                            style: TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                          Text(
+                            _currency.format(_totalBelanjaCart),
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF1E3A8A),
+                            ),
+                          ),
+                          Text(
+                            'Pelanggan: ${_pelangganTerpilih?.namaPelanggan ?? "Pelanggan Umum"}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: ['TUNAI', 'QRIS', 'TRANSFER'].map((metode) {
+                        final isSel = metodePembayaran == metode;
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: ChoiceChip(
+                              label: Text(
+                                metode,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: isSel ? Colors.white : Colors.black87,
+                                ),
+                              ),
+                              selected: isSel,
+                              selectedColor: const Color(0xFF1E3A8A),
+                              onSelected: (val) {
+                                if (val) {
+                                  setDialogState(() {
+                                    metodePembayaran = metode;
+                                    if (metode != 'TUNAI') {
+                                      nominalBayar = _totalBelanjaCart;
+                                      bayarController.text =
+                                          _totalBelanjaCart.toInt().toString();
+                                    }
+                                  });
+                                }
+                              },
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: bayarController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'Nominal Uang Diterima',
+                        prefixText: 'Rp ',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      onChanged: (val) {
+                        final parsed = double.tryParse(val) ?? 0.0;
+                        setDialogState(() {
+                          nominalBayar = parsed;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        ActionChip(
+                          label: const Text(
+                            'Uang Pas',
+                            style: TextStyle(fontSize: 11),
+                          ),
+                          onPressed: () {
+                            setDialogState(() {
+                              nominalBayar = _totalBelanjaCart;
+                              bayarController.text =
+                                  _totalBelanjaCart.toInt().toString();
+                            });
+                          },
+                        ),
+                        ...[20000, 50000, 100000]
+                            .where((n) => n >= _totalBelanjaCart)
+                            .map((nom) {
+                          return ActionChip(
+                            label: Text(
+                              _currency.format(nom),
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            onPressed: () {
+                              setDialogState(() {
+                                nominalBayar = nom.toDouble();
+                                bayarController.text = nom.toString();
+                              });
+                            },
+                          );
+                        }),
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Uang Kembalian:',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
+                        Text(
+                          isLunas
+                              ? _currency.format(kembali)
+                              : 'Kurang ${_currency.format(kembali.abs())}',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: isLunas ? Colors.green.shade700 : Colors.red,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Batal'),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor:
+                        isLunas ? const Color(0xFF1E3A8A) : Colors.grey,
+                  ),
+                  onPressed: !isLunas
+                      ? null
+                      : () async {
+                          Navigator.pop(ctx);
+                          await _eksekusiSimpanTransaksi(
+                            nominalBayar,
+                            kembali,
+                            metodePembayaran,
+                          );
+                        },
+                  child: const Text(
+                    'Selesaikan Transaksi',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _eksekusiSimpanTransaksi(
+    double nominalBayar,
+    double kembali,
+    String metode,
+  ) async {
+    try {
+      final nomorFaktur = await DatabaseHelper.instance.generateNomorFaktur();
+      final nowStr = DateTime.now().toIso8601String();
+
+      final trx = Transaksi(
+        nomorFaktur: nomorFaktur,
+        tanggalTransaksi: nowStr,
+        idKaryawan: _activeCashierId,
+        idPelanggan: _pelangganTerpilih?.id,
+        totalItem: _totalItemCart,
+        totalBelanja: _totalBelanjaCart,
+        nominalBayar: nominalBayar,
+        nominalKembali: kembali,
+        metodePembayaran: metode,
+        statusTransaksi: 'SELESAI',
+        namaKaryawan: _activeCashierName,
+        namaPelanggan: _pelangganTerpilih?.namaPelanggan ?? 'Pelanggan Umum',
+      );
+
+      final details = _cart.values.map((item) {
+        return DetailTransaksi(
+          idTransaksi: 0,
+          idProduk: item.produk.id!,
+          namaProduk: item.produk.nama,
+          hargaSatuan: item.produk.hargaJual,
+          jumlahQty: item.kuantiti,
+          subtotal: item.subtotal,
+        );
+      }).toList();
+
+      await DatabaseHelper.instance.simpanTransaksi(trx, details);
+
+      if (mounted) {
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.check_circle, color: Colors.green, size: 28),
+                SizedBox(width: 8),
+                Text('Transaksi Berhasil!'),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'No Faktur: $nomorFaktur',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  'Waktu: ${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now())}',
+                ),
+                Text('Kasir: $_activeCashierName'),
+                Text(
+                  'Pelanggan: ${_pelangganTerpilih?.namaPelanggan ?? "Pelanggan Umum"}',
+                ),
+                const Divider(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Total Belanja:'),
+                    Text(
+                      _currency.format(_totalBelanjaCart),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Uang Bayar:'),
+                    Text(_currency.format(nominalBayar)),
+                  ],
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Uang Kembali:'),
+                    Text(
+                      _currency.format(kembali),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.green,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            actions: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.print_outlined, size: 18),
+                label: const Text('Struk Thermal 58mm'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF1E3A8A),
+                  side: const BorderSide(color: Color(0xFF1E3A8A)),
+                ),
+                onPressed: () {
+                  ThermalReceiptHelper.showThermalPreviewDialog(
+                    context,
+                    transaksi: trx,
+                    details: details,
+                  );
+                },
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1E3A8A),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _resetCart();
+                  _muatKatalogProduk();
+                },
+                child: const Text(
+                  'Transaksi Baru',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal menyimpan transaksi: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
   }
 }

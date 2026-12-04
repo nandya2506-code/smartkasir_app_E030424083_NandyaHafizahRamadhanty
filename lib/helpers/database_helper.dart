@@ -390,6 +390,25 @@ class DatabaseHelper {
     return 'INV-$dateCode-$counterStr';
   }
 
+  // [BARU MINGGU 15]: Kueri agregasi analitik Top Produk Terlaris dari tabel detail_transaksi
+  Future<List<Map<String, Object?>>> getTopProdukTerlaris({
+    int limit = 5,
+  }) async {
+    final db = await instance.database;
+    final result = await db.rawQuery('''
+      SELECT
+        id_produk,
+        nama_produk,
+        COALESCE(SUM(jumlah_qty), 0) AS total_qty,
+        COALESCE(SUM(subtotal), 0) AS total_omzet
+      FROM detail_transaksi
+      GROUP BY id_produk, nama_produk
+      ORDER BY total_qty DESC, total_omzet DESC
+      LIMIT ?
+    ''', [limit]);
+    return result;
+  }
+
   Future<int> insertProduk(Produk produk) async {
     final db = await instance.database;
     return await db.insert('produk', produk.toMap());
